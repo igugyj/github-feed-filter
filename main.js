@@ -1,10 +1,11 @@
 // ==UserScript==
 // @name         GitHub Feed Filter
 // @namespace    https://github.com/igugyj/github-feed-filter
-// @version      2.0.2
-// @description  Filter, collapse or hide GitHub feed cards by type, block by keyword, age the feed with time cutoff and auto-load. Adds a Stargazers button on your own repositories. Fully configurable.
+// @version      2.1.0
+// @description  Filter, collapse or hide GitHub feed cards by type, block by keyword, age the feed with time cutoff and auto-load pages. Adds a Stargazers button on your own repositories. Fully configurable.
 // @author       Pfolg
 // @license      MIT
+// @icon         https://github.com/fluidicon.png
 // @homepageURL  https://github.com/igugyj/github-feed-filter
 // @supportURL   https://github.com/igugyj/github-feed-filter/issues
 // @downloadURL  https://raw.githubusercontent.com/igugyj/github-feed-filter/release/main.js
@@ -52,7 +53,7 @@
       right: { banner: "show", changelog: "show" },
       keywords: { enabled: false, mode: "hide", list: [] },
       timeFilter: { enabled: false, days: 3 },
-      autoLoad: { enabled: false, maxPages: 30 }
+      autoLoad: { enabled: false, maxPages: 30, urls: ["https://github.com/*"] }
     };
   }
   function sanitizeMode(value, fallback) {
@@ -96,6 +97,8 @@
       out.autoLoad.enabled = a.enabled === true;
       const pages = Number(a.maxPages);
       out.autoLoad.maxPages = Number.isFinite(pages) && pages >= 0 ? Math.floor(pages) : def.autoLoad.maxPages;
+      const urls = sanitizeStringArray(a.urls);
+      if (urls) out.autoLoad.urls = urls;
     }
     if (s.keywords && typeof s.keywords === "object") {
       const k = s.keywords;
@@ -427,10 +430,6 @@
   var END_MARKER_ID = "gff-end-marker";
   var currentCfg = null;
   var timeCutoffHit = false;
-  var autoObserver = null;
-  var observedButton = null;
-  var loadedPages = 0;
-  var lastClickAt = 0;
   function setText2(el2, text) {
     if (el2.textContent !== text) el2.textContent = text;
   }
@@ -528,46 +527,114 @@
     const text = "Hidden: " + n + " item" + (n === 1 ? "" : "s");
     setText2(el2, text);
   }
-  function destroyAutoLoad() {
-    if (autoObserver) autoObserver.disconnect();
-    autoObserver = null;
-    observedButton = null;
-  }
-  function armAutoLoad(cfg) {
-    const feedContent = document.querySelector('div[data-target="feed-container.content"]');
-    const btn = feedContent ? feedContent.querySelector("form.js-ajax-pagination button") : null;
-    if (!cfg.autoLoad.enabled || !btn || timeCutoffHit) {
-      destroyAutoLoad();
-      return;
-    }
-    if (btn === observedButton) return;
-    destroyAutoLoad();
-    observedButton = btn;
-    autoObserver = new IntersectionObserver((entries) => {
-      for (const entry of entries) {
-        if (entry.isIntersecting) maybeAutoClick(cfg);
-      }
-    }, { rootMargin: "240px" });
-    autoObserver.observe(btn);
-  }
-  function maybeAutoClick(cfg) {
-    const al = cfg.autoLoad;
-    if (!al.enabled || timeCutoffHit || document.hidden) return;
-    if (al.maxPages > 0 && loadedPages >= al.maxPages) return;
-    const btn = observedButton;
-    if (!btn || !btn.isConnected || btn.disabled) return;
-    const now = Date.now();
-    if (now - lastClickAt < 800) return;
-    lastClickAt = now;
-    loadedPages++;
-    btn.click();
-  }
   function applyFeed(cfg) {
     currentCfg = cfg;
     applyFeedCards(cfg);
     applyTimeFilterUI(cfg);
-    armAutoLoad(cfg);
     updateFeedCount(cfg);
+    return timeCutoffHit;
+  }
+
+  // src/core/auto-load.ts
+  var CLICK_DEBOUNCE_MS = 800;
+  var TIMELINE_ACTION = "timeline_more_items";
+  var TIMELINE_CONTAINER = "#js-progressive-timeline-item-container";
+  var currentCfg2 = null;
+  var currentUrl = "";
+  var loadedPages = 0;
+  var lastClickAt = 0;
+  var autoObserver = null;
+  var observedForm = null;
+  var observedButton = null;
+  function isHidden(el2) {
+    if (el2.closest("[hidden], .gff-hide")) return true;
+    const view = el2.ownerDocument.defaultView;
+    if (!view) return false;
+    for (let node = el2; node; node = node.parentElement) {
+      if (view.getComputedStyle(node).display === "none") return true;
+    }
+    const style = view.getComputedStyle(el2);
+    return style.visibility === "hidden" || style.visibility === "collapse";
+  }
+  function isTimelineForm(form) {
+    const action = form.getAttribute("action") || "";
+    if (action.includes(TIMELINE_ACTION)) return true;
+    return !!form.closest(TIMELINE_CONTAINER);
+  }
+  function findButton(form) {
+    return form.querySelector("button[data-disable-with]") ?? form.querySelector("button.ajax-pagination-btn");
+  }
+  function targetFromForm(form) {
+    if (isTimelineForm(form) || isHidden(form)) return null;
+    const button = findButton(form);
+    return button ? { form, button } : null;
+  }
+  function findBottomMostTarget() {
+    const forms = document.querySelectorAll("form.js-ajax-pagination");
+    for (let i = forms.length - 1; i >= 0; i--) {
+      const target = targetFromForm(forms[i]);
+      if (target) return target;
+    }
+    return null;
+  }
+  function keepObservedTarget() {
+    if (!observedForm || !observedForm.isConnected) return null;
+    return targetFromForm(observedForm);
+  }
+  function destroyAutoLoad() {
+    if (autoObserver) autoObserver.disconnect();
+    autoObserver = null;
+    observedForm = null;
+    observedButton = null;
+  }
+  function maybeAutoClick() {
+    const cfg = currentCfg2;
+    if (!cfg || !cfg.autoLoad.enabled || document.hidden) return;
+    if (cfg.autoLoad.maxPages > 0 && loadedPages >= cfg.autoLoad.maxPages) return;
+    const btn = observedButton;
+    if (!btn || !btn.isConnected || btn.disabled || isHidden(btn)) return;
+    const now = Date.now();
+    if (now - lastClickAt < CLICK_DEBOUNCE_MS) return;
+    lastClickAt = now;
+    loadedPages++;
+    btn.click();
+  }
+  function applyAutoLoad(cfg, active, cutoffReached) {
+    currentCfg2 = cfg;
+    const url = location.href;
+    if (url !== currentUrl) {
+      currentUrl = url;
+      loadedPages = 0;
+      lastClickAt = 0;
+    }
+    if (!active || !cfg.autoLoad.enabled || cutoffReached) {
+      destroyAutoLoad();
+      return;
+    }
+    const target = keepObservedTarget() ?? findBottomMostTarget();
+    if (!target) {
+      destroyAutoLoad();
+      return;
+    }
+    if (target.button === observedButton && autoObserver) {
+      observedForm = target.form;
+      return;
+    }
+    if (autoObserver) autoObserver.disconnect();
+    observedForm = target.form;
+    observedButton = target.button;
+    autoObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) maybeAutoClick();
+        }
+      },
+      { rootMargin: "240px" }
+    );
+    autoObserver.observe(target.button);
+  }
+  function resetAutoLoadCount() {
+    loadedPages = 0;
   }
 
   // src/core/right-column.ts
@@ -1290,8 +1357,13 @@
     alCheck.id = "gff-autoload";
     alCheck.checked = cfg.autoLoad.enabled;
     alRow.appendChild(alCheck);
-    alRow.appendChild(el("span", void 0, "Auto-load feed (auto-expand while scrolling)"));
+    alRow.appendChild(el("span", void 0, "Auto-load pages (native Load more buttons)"));
     dialog.appendChild(alRow);
+    dialog.appendChild(el("div", "gff-hint", "Auto-load URLs (one per line):"));
+    const alUrls = el("textarea", "gff-textarea");
+    alUrls.id = "gff-autoload-urls";
+    alUrls.value = cfg.autoLoad.urls.join("\n");
+    dialog.appendChild(alUrls);
     const alRow2 = el("label", "gff-check-row");
     const alNum = el("input", "gff-num");
     alNum.type = "number";
@@ -1302,6 +1374,13 @@
     alRow2.appendChild(alNum);
     alRow2.appendChild(el("span", void 0, "Page limit (0 = unlimited)"));
     dialog.appendChild(alRow2);
+    dialog.appendChild(
+      el(
+        "div",
+        "gff-hint",
+        "Only the bottom-most native Load more button on the page is used; Issue and pull request timelines are skipped."
+      )
+    );
     const footer = el("div", "gff-footer");
     const count = el("span", void 0, "Hidden: 0 items");
     count.id = "gff-count";
@@ -1368,11 +1447,16 @@
       alNum.disabled = !alCheck.checked;
       ctx.onChange(cfg);
     });
+    alUrls.addEventListener("change", () => {
+      cfg.autoLoad.urls = parseKeywords(alUrls.value);
+      ctx.onChange(cfg);
+    });
     alNum.addEventListener("change", () => {
       let v = parseInt(alNum.value, 10);
       if (Number.isNaN(v) || v < 0) v = 0;
       alNum.value = String(v);
       cfg.autoLoad.maxPages = v;
+      resetAutoLoadCount();
       ctx.onChange(cfg);
     });
     reset.addEventListener("click", () => ctx.onReset());
@@ -1427,8 +1511,11 @@
     const url = location.href;
     const feedActive = config.features.feed.enabled && matchesAny(url, config.features.feed.urls);
     const rightActive = config.features.rightColumn.enabled && matchesAny(url, config.features.rightColumn.urls);
-    if (feedActive) applyFeed(config);
+    const autoLoadActive = config.autoLoad.enabled && matchesAny(url, config.autoLoad.urls);
+    let cutoffReached = false;
+    if (feedActive) cutoffReached = applyFeed(config);
     if (rightActive) applyRightColumn(config);
+    applyAutoLoad(config, autoLoadActive, cutoffReached);
   }
   function onChange(cfg) {
     config = cfg;
