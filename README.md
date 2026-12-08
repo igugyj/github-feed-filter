@@ -1,6 +1,6 @@
 # GitHub Feed Filter
 
-> A Tampermonkey userscript that filters the new GitHub feed — hide, collapse or keep each kind of card, block cards by keyword, cut off old items by age, and auto-load the feed while you scroll. It also adds a Stargazers button on your own repositories. Fully configurable.
+> A Tampermonkey userscript that filters the new GitHub feed — hide, collapse or keep each kind of card, block cards by keyword, cut off old items by age, and auto-load paginated pages while you scroll. It also adds a Stargazers button on your own repositories. Fully configurable.
 
 [![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Tampermonkey](https://img.shields.io/badge/Tampermonkey-%E2%89%A54.19-brightgreen)](https://www.tampermonkey.net/)
@@ -32,9 +32,10 @@
   - Feed filter: `https://github.com/feed*`
   - Right column: `https://github.com/`
   - Stargazers: `https://github.com/*/*`
+  - Auto-load: `https://github.com/*`
 - **Right column (Explore)**: `Universe banner` and `Changelog` can be filtered separately; **when both are set to Hide, the whole sidebar is removed as well**.
 - **Time filter** (off by default): set a threshold in days (default 3). Each card is checked on its own, so only cards older than the threshold are hidden even if the feed is not strictly chronological. Cards without a visible timestamp (recommendations, trending) are left untouched. When at least one card is hidden this way, the feed ends with a "You've reached the end of the feed" marker and the `More` button is removed.
-- **Auto-load** (off by default): when enabled, scrolling to the bottom of the feed automatically clicks `More` to load the next page — no manual clicks needed. Page limit defaults to 30 (enter `0` for unlimited); loading stops when the time cutoff is reached or the tab is backgrounded.
+- **Auto-load pages** (off by default): while scrolling, the script clicks GitHub's native `Load more` pagination button, so the feed, topic lists, collections and other ajax-paginated pages continue automatically. Only the bottom-most native button on the page is used, which prevents several lists from loading in parallel; Issue and pull request timelines are skipped. Page limit defaults to 30 (enter `0` for unlimited); loading stops when the time cutoff is reached, the tab is backgrounded, or the limit is used up, and a disabled button pauses loading until GitHub re-enables or replaces it.
 - **Stargazers button**: on repository pages the script detects whether you are the owner or belong to the owning organization (GitHub settings are fetched once and cached for 24 hours, with a manual override list) and injects a `Stargazers` button next to the Fork button. It links to `/{owner}/{repo}/stargazers`. Disable "Only my repositories and organizations" to add the button on every repository.
 - **Live counter and reset**: the settings panel shows how many items are currently filtered, and `Reset to defaults` at the bottom of the panel restores everything in one click.
 - **Settings access**: a small **Feed Filter** badge in the bottom-right corner opens the settings panel; the Tampermonkey menu only has a `Settings` entry.
@@ -49,7 +50,7 @@ The latest build is published to the [`release`](https://github.com/igugyj/githu
 3. Because the file is named `main.js` rather than `*.user.js`, Tampermonkey does not offer its install page automatically. Create a new script in the Tampermonkey dashboard, paste the file contents, and save. Alternatively, download `main.js` and import it from the dashboard's Utilities tab.
 4. Click the **Feed Filter** badge in the bottom-right corner (or use the Tampermonkey menu) to configure the script.
 
-> The script runs on `https://github.com/feed*`, `https://github.com/` and `https://github.com/*/*`. Features only act on the URLs configured in the settings panel.
+> The script matches all of `https://github.com/*`. Each feature only acts on the URLs configured in its own scope (see above).
 
 ## Usage
 
@@ -93,8 +94,10 @@ TIME FILTER
   [ ] Hide items older than [3] day(s)
 
 AUTO-LOAD
-  [ ] Auto-load feed (auto-expand while scrolling)
+  [ ] Auto-load pages (native Load more buttons)
+  URLs: https://github.com/*     [textarea]
   Page limit [30] (0 = unlimited)
+  Only the bottom-most native button is used; Issue/PR timelines are skipped.
 
 Hidden: 42 items                [Reset to defaults]
 ```
@@ -117,6 +120,8 @@ Each item in the new feed is an `<article class="js-feed-item-component">` carry
 ```
 
 The script uses `card_type` (plus `resource_relationship`) as the classification key, falling back to the card's text when the attribute is missing or unparsable. Grouped cards (for example "starred 3 repositories") nest child `<article>` elements; only top-level cards are processed, so children follow their parent automatically. Because the feed appends content through an infinitely scrolling turbo-frame, a `MutationObserver` keeps applying the current configuration to newly added cards (idempotently).
+
+Auto-load looks for GitHub's own `form.js-ajax-pagination` controls and clicks their pagination button. It only uses the bottom-most visible form on the page, so several independent lists never start loading at once, and forms for Issue/PR timelines (`timeline_more_items`) are ignored. When GitHub replaces the form after a page loads, the observer re-attaches to the new button.
 
 For Stargazers, the signed-in login comes from `meta[name="user-login"]` and the repository from `meta[name="octolytics-dimension-repository_nwo"]`. Organizations are read from `https://github.com/settings/organizations` (same-origin request) and cached in `GM` storage for 24 hours; the settings panel lets you refresh the list or add organizations manually.
 

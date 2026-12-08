@@ -265,6 +265,7 @@ ok('cloneDefault has the required defaults', () => {
   assert.equal(d.timeFilter.days, 3);
   assert.equal(d.autoLoad.enabled, false);
   assert.equal(d.autoLoad.maxPages, 30);
+  assert.deepEqual(d.autoLoad.urls, ['https://github.com/*']);
   assert.equal(d.keywords.enabled, false);
   assert.equal(d.keywords.mode, 'hide');
   assert.deepEqual(d.keywords.list, []);
@@ -306,6 +307,7 @@ ok('normalizeConfig migrates a v1 config', () => {
   assert.equal(cfg.autoLoad.enabled, true);
   assert.equal(cfg.autoLoad.maxPages, 0);
   // New fields get defaults.
+  assert.deepEqual(cfg.autoLoad.urls, ['https://github.com/*']);
   assert.deepEqual(cfg.features.feed.urls, ['https://github.com/feed*']);
   assert.equal(cfg.keywords.enabled, false);
   assert.equal(cfg.features.stargazers.onlyOwn, true);
@@ -315,13 +317,14 @@ ok('normalizeConfig sanitizes bad values', () => {
   const cfg = normalizeConfig({
     modes: { merged: 'bogus' },
     timeFilter: { days: -5 },
-    autoLoad: { maxPages: 'x' },
+    autoLoad: { maxPages: 'x', urls: ['https://github.com/topics/*', 9] },
     keywords: { mode: 'nope', list: ['a', 42] },
     features: { feed: { urls: ['ok', 7] } }
   });
   assert.equal(cfg.modes.merged, 'show');
   assert.equal(cfg.timeFilter.days, 3);
   assert.equal(cfg.autoLoad.maxPages, 30);
+  assert.deepEqual(cfg.autoLoad.urls, ['https://github.com/topics/*']);
   assert.equal(cfg.keywords.mode, 'hide');
   assert.deepEqual(cfg.keywords.list, ['a']);
   assert.deepEqual(cfg.features.feed.urls, ['ok']);

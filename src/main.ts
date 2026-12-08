@@ -2,6 +2,7 @@ import type { Config } from './types';
 import { loadConfig, saveConfig, cloneDefault } from './config/storage';
 import { matchesAny } from './core/url-scope';
 import { applyFeed } from './core/feed';
+import { applyAutoLoad } from './core/auto-load';
 import { applyRightColumn } from './core/right-column';
 import { initStargazers } from './core/stargazers';
 import { loadOrgInfo } from './core/ownership';
@@ -34,8 +35,12 @@ function applyAll(): void {
   const rightActive =
     config.features.rightColumn.enabled &&
     matchesAny(url, config.features.rightColumn.urls);
-  if (feedActive) applyFeed(config);
+  const autoLoadActive =
+    config.autoLoad.enabled && matchesAny(url, config.autoLoad.urls);
+  let cutoffReached = false;
+  if (feedActive) cutoffReached = applyFeed(config);
   if (rightActive) applyRightColumn(config);
+  applyAutoLoad(config, autoLoadActive, cutoffReached);
 }
 
 function onChange(cfg: Config): void {

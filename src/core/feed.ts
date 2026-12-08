@@ -13,10 +13,6 @@ const END_MARKER_ID = 'gff-end-marker';
 
 let currentCfg: Config | null = null;
 let timeCutoffHit = false;
-let autoObserver: IntersectionObserver | null = null;
-let observedButton: Element | null = null;
-let loadedPages = 0;
-let lastClickAt = 0;
 
 function setText(el: Element, text: string): void {
   if (el.textContent !== text) el.textContent = text;
@@ -146,55 +142,16 @@ function updateFeedCount(_cfg: Config): void {
   setText(el, text);
 }
 
-function destroyAutoLoad(): void {
-  if (autoObserver) autoObserver.disconnect();
-  autoObserver = null;
-  observedButton = null;
-}
-
-function armAutoLoad(cfg: Config): void {
-  const feedContent = document.querySelector('div[data-target="feed-container.content"]');
-  const btn = feedContent ? feedContent.querySelector('form.js-ajax-pagination button') : null;
-  if (!cfg.autoLoad.enabled || !btn || timeCutoffHit) {
-    destroyAutoLoad();
-    return;
-  }
-  if (btn === observedButton) return;
-  destroyAutoLoad();
-  observedButton = btn;
-  autoObserver = new IntersectionObserver(entries => {
-    for (const entry of entries) {
-      if (entry.isIntersecting) maybeAutoClick(cfg);
-    }
-  }, { rootMargin: '240px' });
-  autoObserver.observe(btn);
-}
-
-function maybeAutoClick(cfg: Config): void {
-  const al = cfg.autoLoad;
-  if (!al.enabled || timeCutoffHit || document.hidden) return;
-  if (al.maxPages > 0 && loadedPages >= al.maxPages) return;
-  const btn = observedButton;
-  if (!btn || !btn.isConnected || (btn as HTMLButtonElement).disabled) return;
-  const now = Date.now();
-  if (now - lastClickAt < 800) return; // debounce double clicks
-  lastClickAt = now;
-  loadedPages++;
-  (btn as HTMLElement).click();
-}
-
-/** Reset the auto-load page counter (called when the panel changes the limit). */
-export function resetAutoLoadCount(): void {
-  loadedPages = 0;
-}
-
-/** Apply the feed filter, time filter, auto-load and hidden count. */
-export function applyFeed(cfg: Config): void {
+/**
+ * Apply the feed filter, time filter and hidden count. Returns true when the
+ * time cutoff hid at least one card, so auto-loading can stop.
+ */
+export function applyFeed(cfg: Config): boolean {
   currentCfg = cfg;
   applyFeedCards(cfg);
   applyTimeFilterUI(cfg);
-  armAutoLoad(cfg);
   updateFeedCount(cfg);
+  return timeCutoffHit;
 }
 
 /** Called when the tab becomes visible again. */

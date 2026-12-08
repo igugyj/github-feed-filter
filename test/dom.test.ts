@@ -75,7 +75,7 @@ function feedHtml(): string {
         resource_relationship: ''
       })}"><p>nested star two</p></article>
     </article>
-    <form class="js-ajax-pagination"><button>More</button></form>
+    <form class="js-ajax-pagination"><button type="button" class="ajax-pagination-btn" data-disable-with="Loading…">More</button></form>
   </div>
   <aside class="feed-right-column">
     <div class="js-notice marketing-banner">Universe banner</div>
@@ -115,6 +115,24 @@ const ORG_HTML = `<div>
 
 // ---- boot -----------------------------------------------------------------
 
+class IOStub {
+  static instances: IOStub[] = [];
+  private cb: (entries: { isIntersecting: boolean }[]) => void;
+
+  constructor(cb: (entries: { isIntersecting: boolean }[]) => void) {
+    this.cb = cb;
+    IOStub.instances.push(this);
+  }
+
+  observe(): void {}
+  unobserve(): void {}
+  disconnect(): void {}
+
+  fire(): void {
+    this.cb([{ isIntersecting: true }]);
+  }
+}
+
 interface BootOptions {
   url: string;
   html: string;
@@ -135,11 +153,8 @@ async function boot(opts: BootOptions): Promise<{
   });
   const w = dom.window as unknown as Record<string, any>;
 
-  w.IntersectionObserver = class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  };
+  IOStub.instances = [];
+  w.IntersectionObserver = IOStub;
 
   const store = new Map<string, string>();
   if (opts.config) store.set('gff-config-v2', JSON.stringify(opts.config));
@@ -369,7 +384,7 @@ await ok('time filter ignores cards without a visible timestamp', async () => {
     created_at: old
   })}"><p>Recommended for you</p></article>
   ${card('MERGED_PULL_REQUEST', '', 'alice merged pull request A', '2026-12-14T23:00:00Z')}
-  <form class="js-ajax-pagination"><button>More</button></form>
+  <form class="js-ajax-pagination"><button type="button" class="ajax-pagination-btn" data-disable-with="Loading…">More</button></form>
 </div>
 </body></html>`;
   const { window: w } = await boot({
@@ -387,6 +402,74 @@ await ok('time filter ignores cards without a visible timestamp', async () => {
     !has(w.document.querySelector('form.js-ajax-pagination'), 'gff-hide'),
     'More stays visible'
   );
+});
+
+await ok('auto-load clicks only the bottom-most native Load more button', async () => {
+  const button =
+    '<button type="button" class="ajax-pagination-btn" data-disable-with="Loading…">Load more…</button>';
+  const html = `<!doctype html><html><body>
+    <form class="js-ajax-pagination" id="upper">${button}</form>
+    <section>
+      <form class="js-ajax-pagination" id="lower">${button}</form>
+    </section>
+  </body></html>`;
+  const { window: w } = await boot({
+    url: 'https://github.com/topics/typescript',
+    html,
+    config: { autoLoad: { enabled: true, maxPages: 5 } }
+  });
+
+  const upperBtn = w.document.querySelector('#upper button') as HTMLButtonElement;
+  const lowerBtn = w.document.querySelector('#lower button') as HTMLButtonElement;
+  let upper = 0;
+  let lower = 0;
+  upperBtn.addEventListener('click', () => {
+    upper++;
+  });
+  lowerBtn.addEventListener('click', () => {
+    lower++;
+  });
+
+  assert.ok(IOStub.instances.length > 0, 'observer armed');
+  IOStub.instances[IOStub.instances.length - 1].fire();
+  assert.equal(lower, 1, 'bottom-most button clicked');
+  assert.equal(upper, 0, 'upper list not started');
+});
+
+await ok('auto-load skips issue timelines and respects the URL scope', async () => {
+  const button =
+    '<button type="button" class="ajax-pagination-btn" data-disable-with="Loading…">Load more…</button>';
+  const timelineHtml = `<!doctype html><html><body>
+    <div id="js-progressive-timeline-item-container">
+      <form class="js-ajax-pagination" action="/acme/demo/issues/1/timeline_more_items">
+        ${button}
+      </form>
+    </div>
+  </body></html>`;
+  const { window: wt } = await boot({
+    url: 'https://github.com/acme/demo/issues/1',
+    html: timelineHtml,
+    config: { autoLoad: { enabled: true, maxPages: 5 } }
+  });
+  let timelineClicks = 0;
+  wt.document
+    .querySelector('form.js-ajax-pagination button')!
+    .addEventListener('click', () => {
+      timelineClicks++;
+    });
+  assert.equal(IOStub.instances.length, 0, 'timeline not observed');
+
+  const topicHtml = `<!doctype html><html><body>
+    <form class="js-ajax-pagination">${button}</form>
+  </body></html>`;
+  const { window: wu } = await boot({
+    url: 'https://github.com/topics/typescript',
+    html: topicHtml,
+    config: { autoLoad: { enabled: true, maxPages: 5, urls: ['https://github.com/feed*'] } }
+  });
+  assert.equal(IOStub.instances.length, 0, 'outside URL scope');
+  assert.ok(wu.document.querySelector('form.js-ajax-pagination'), 'form present');
+  assert.equal(timelineClicks, 0);
 });
 
 await ok('right column both-hide removes the whole aside', async () => {
@@ -453,6 +536,10 @@ await ok('panel shows default time/auto-load/keyword values', async () => {
   assert.equal((doc.getElementById('gff-time-days') as HTMLInputElement).value, '3');
   assert.equal((doc.getElementById('gff-autoload') as HTMLInputElement).checked, false);
   assert.equal((doc.getElementById('gff-autoload-pages') as HTMLInputElement).value, '30');
+  assert.equal(
+    (doc.getElementById('gff-autoload-urls') as HTMLTextAreaElement).value,
+    'https://github.com/*'
+  );
   assert.equal((doc.getElementById('gff-kw-enabled') as HTMLInputElement).checked, false);
 });
 

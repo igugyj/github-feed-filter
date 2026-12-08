@@ -51,14 +51,13 @@ export interface TimeFilter {
   days: number;
 }
 
-export interface AutoLoad {
-  enabled: boolean;
-  maxPages: number; // 0 = unlimited
-}
-
 export interface FeatureGate {
   enabled: boolean;
   urls: string[];
+}
+
+export interface AutoLoad extends FeatureGate {
+  maxPages: number; // 0 = unlimited
 }
 
 export interface StargazersFeature extends FeatureGate {

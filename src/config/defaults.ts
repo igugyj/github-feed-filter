@@ -36,7 +36,7 @@ export function cloneDefault(): Config {
     right: { banner: 'show', changelog: 'show' },
     keywords: { enabled: false, mode: 'hide', list: [] },
     timeFilter: { enabled: false, days: 3 },
-    autoLoad: { enabled: false, maxPages: 30 }
+    autoLoad: { enabled: false, maxPages: 30, urls: ['https://github.com/*'] }
   };
 }
 
@@ -102,6 +102,8 @@ export function normalizeConfig(saved: unknown): Config {
     out.autoLoad.enabled = a.enabled === true;
     const pages = Number(a.maxPages);
     out.autoLoad.maxPages = Number.isFinite(pages) && pages >= 0 ? Math.floor(pages) : def.autoLoad.maxPages;
+    const urls = sanitizeStringArray(a.urls);
+    if (urls) out.autoLoad.urls = urls;
   }
 
   // keywords (v2)

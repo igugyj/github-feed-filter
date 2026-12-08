@@ -59,7 +59,7 @@ function feedHtml(): string {
   ${card('MERGED_PULL_REQUEST', 'bob merged pull request B', OLD)}
   ${card('RELEASE', 'carol released v1.0', OLD)}
   ${card('CREATED_REPOSITORY', 'dave created a repository', OLD)}
-  <form class="js-ajax-pagination"><button type="button">More</button></form>
+  <form class="js-ajax-pagination"><button type="button" class="ajax-pagination-btn" data-disable-with="Loading…">More</button></form>
 </div>
 <aside class="feed-right-column">
   <div class="js-notice marketing-banner">Universe banner</div>
@@ -156,11 +156,12 @@ const topCards = (): Element[] =>
 
 // The document must exist before panel.ts is imported: it registers a
 // document-level keydown listener at module scope.
-const env = install(feedHtml(), 'https://github.com/feed');
+let env = install(feedHtml(), 'https://github.com/feed');
 
 const styles = await import('../src/ui/styles');
 const panel = await import('../src/ui/panel');
 const feed = await import('../src/core/feed');
+const autoLoad = await import('../src/core/auto-load');
 const rightColumn = await import('../src/core/right-column');
 const defaults = await import('../src/config/defaults');
 const stargazers = await import('../src/core/stargazers');
@@ -310,6 +311,14 @@ await ok('panel opens, edits every control and closes', async () => {
   pages.value = '-1';
   fire(pages, 'change');
   assert.equal(cfg.autoLoad.maxPages, 0);
+
+  const autoUrls = document.getElementById('gff-autoload-urls') as HTMLTextAreaElement;
+  autoUrls.value = 'https://github.com/topics/*\nhttps://github.com/collections*';
+  fire(autoUrls, 'change');
+  assert.deepEqual(cfg.autoLoad.urls, [
+    'https://github.com/topics/*',
+    'https://github.com/collections*'
+  ]);
 
   // Stars & lists sub-items expander.
   const toggle = overlay.querySelector('.gff-group-toggle') as HTMLButtonElement;
@@ -512,7 +521,8 @@ await ok('time filter hides old cards and pins the end marker at the bottom', ()
     '<p>frank merged pull request F</p>';
   container.insertBefore(newer, container.querySelector('form.js-ajax-pagination'));
 
-  feed.applyFeed(cfg);
+  const cutoff = feed.applyFeed(cfg);
+  assert.equal(cutoff, true, 'applyFeed reports the cutoff');
 
   const cards = topCards();
   assert.equal(cards.filter(c => c.classList.contains('gff-hide')).length, 4);
@@ -533,70 +543,175 @@ await ok('time filter hides old cards and pins the end marker at the bottom', ()
   );
 
   cfg.timeFilter.enabled = false;
-  feed.applyFeed(cfg);
+  assert.equal(feed.applyFeed(cfg), false, 'cutoff cleared');
   assert.equal(document.getElementById('gff-end-marker'), null);
   assert.ok(!more.classList.contains('gff-hide'));
   assert.equal(topCards().filter(c => c.classList.contains('gff-hide')).length, 0);
   newer.remove();
 });
 
-await ok('auto-load clicks More once per page and stops at the limit', () => {
-  const cfg = defaults.cloneDefault();
-  cfg.autoLoad = { enabled: true, maxPages: 1 };
-  feed.applyFeed(cfg);
+const NATIVE_BUTTON =
+  '<button type="button" class="ajax-pagination-btn" data-disable-with="Loading…">Load more…</button>';
 
-  const btn = document.querySelector('form.js-ajax-pagination button') as HTMLButtonElement;
-  let clicks = 0;
-  btn.addEventListener('click', () => {
-    clicks++;
+await ok('auto-load uses the bottom-most native button and respects guards', () => {
+  const html = `<!doctype html><html><body>
+    <form class="js-ajax-pagination" id="upper">${NATIVE_BUTTON}</form>
+    <section id="topics">
+      <form class="js-ajax-pagination" id="lower">
+        <button type="button" class="ajax-pagination-btn">Load more…</button>
+      </form>
+    </section>
+  </body></html>`;
+  const autoEnv = install(html, 'https://github.com/topics/typescript');
+  const cfg = defaults.cloneDefault();
+  cfg.autoLoad = { enabled: true, maxPages: 1, urls: ['https://github.com/*'] };
+  autoLoad.resetAutoLoadCount();
+  autoLoad.applyAutoLoad(cfg, true, false);
+
+  const upperBtn = document.querySelector('#upper button') as HTMLButtonElement;
+  const lowerBtn = document.querySelector('#lower button') as HTMLButtonElement;
+  let upper = 0;
+  let lower = 0;
+  upperBtn.addEventListener('click', () => {
+    upper++;
+  });
+  lowerBtn.addEventListener('click', () => {
+    lower++;
   });
 
   const io = IOStub.instances[IOStub.instances.length - 1];
   io.fire();
-  assert.equal(clicks, 1, 'first intersection clicks More');
+  assert.equal(lower, 1, 'bottom-most button clicked');
+  assert.equal(upper, 0, 'upper list not started');
   io.fire();
-  assert.equal(clicks, 1, 'page limit reached');
+  assert.equal(lower, 1, 'page limit reached');
 
   // Unlimited: the 800 ms debounce blocks an immediate second click.
   cfg.autoLoad.maxPages = 0;
-  feed.resetAutoLoadCount();
-  feed.applyFeed(cfg);
+  autoLoad.resetAutoLoadCount();
+  autoLoad.applyAutoLoad(cfg, true, false);
   const io2 = IOStub.instances[IOStub.instances.length - 1];
   io2.fire();
-  assert.equal(clicks, 1, 'debounced');
+  assert.equal(lower, 1, 'debounced');
 
-  // Disabled button and background tab are ignored.
-  btn.disabled = true;
+  // A disabled bottom-most button pauses auto-load instead of falling back to
+  // another list further up the page.
+  lowerBtn.disabled = true;
   io2.fire();
-  assert.equal(clicks, 1, 'disabled button');
-  btn.disabled = false;
+  assert.equal(lower, 1, 'disabled button');
+  assert.equal(upper, 0, 'no fallback to another list');
+  lowerBtn.disabled = false;
 
   Object.defineProperty(document, 'hidden', { configurable: true, value: true });
   io2.fire();
-  assert.equal(clicks, 1, 'hidden tab');
+  assert.equal(lower, 1, 'hidden tab');
   delete (document as unknown as Record<string, unknown>).hidden;
 
-  // Auto-load disabled: the observer is torn down.
-  cfg.autoLoad.enabled = false;
-  feed.applyFeed(cfg);
-  assert.equal(IOStub.instances[IOStub.instances.length - 1], io2);
-  cfg.autoLoad.enabled = true;
+  // Time cutoff and URL gate disable auto-load.
+  autoLoad.applyAutoLoad(cfg, true, true);
   io2.fire();
-  assert.equal(clicks, 1, 'observer destroyed');
-
-  // Time cutoff reached: auto-load is disarmed.
-  cfg.timeFilter = { enabled: true, days: 1 };
-  feed.applyFeed(cfg);
+  assert.equal(lower, 1, 'time cutoff reached');
+  autoLoad.applyAutoLoad(cfg, false, false);
   io2.fire();
-  assert.equal(clicks, 1, 'time cutoff reached');
-  cfg.timeFilter.enabled = false;
-  cfg.autoLoad.enabled = false;
-  feed.applyFeed(cfg);
+  assert.equal(lower, 1, 'URL gate inactive');
 
-  feed.onVisibilityChange(defaults.cloneDefault());
+  // No native pagination form: nothing is observed.
+  document.querySelectorAll('form.js-ajax-pagination').forEach(form => form.remove());
+  autoLoad.applyAutoLoad(cfg, true, false);
+  io2.fire();
+  assert.equal(lower, 1, 'no form');
+
+  autoEnv.window.close();
+});
+
+await ok('auto-load skips timelines and hidden pagination forms', () => {
+  const html = `<!doctype html><html><body>
+    <form class="js-ajax-pagination" id="topic">${NATIVE_BUTTON}</form>
+    <form class="js-ajax-pagination" id="hidden" hidden>${NATIVE_BUTTON}</form>
+    <form class="js-ajax-pagination" id="timeline" action="/acme/demo/issues/1/timeline_more_items">${NATIVE_BUTTON}</form>
+    <div id="js-progressive-timeline-item-container">
+      <form class="js-ajax-pagination" id="timeline-wrap">${NATIVE_BUTTON}</form>
+    </div>
+  </body></html>`;
+  const autoEnv = install(html, 'https://github.com/acme/demo/issues/1');
+  const cfg = defaults.cloneDefault();
+  cfg.autoLoad = { enabled: true, maxPages: 0, urls: ['https://github.com/*'] };
+  autoLoad.resetAutoLoadCount();
+  autoLoad.applyAutoLoad(cfg, true, false);
+
+  const clicks = new Map<string, number>();
+  for (const id of ['topic', 'hidden', 'timeline', 'timeline-wrap']) {
+    clicks.set(id, 0);
+    document.querySelector(`#${id} button`)!.addEventListener('click', () => {
+      clicks.set(id, (clicks.get(id) || 0) + 1);
+    });
+  }
+
+  IOStub.instances[IOStub.instances.length - 1].fire();
+  assert.equal(clicks.get('topic'), 1, 'regular list loaded');
+  assert.equal(clicks.get('hidden'), 0, 'hidden form skipped');
+  assert.equal(clicks.get('timeline'), 0, 'legacy timeline skipped');
+  assert.equal(clicks.get('timeline-wrap'), 0, 'timeline container skipped');
+
+  autoEnv.window.close();
+});
+
+await ok('auto-load prefers pagination buttons and re-arms after replacement', async () => {
+  const html = `<!doctype html><html><body>
+    <form class="js-ajax-pagination">
+      <button type="button" class="ajax-pagination-btn" id="plain">Load more…</button>
+      <button type="button" id="preferred" data-disable-with="Loading…">Load more…</button>
+    </form>
+  </body></html>`;
+  const autoEnv = install(html, 'https://github.com/collections');
+  const cfg = defaults.cloneDefault();
+  cfg.autoLoad = { enabled: true, maxPages: 0, urls: ['https://github.com/*'] };
+  autoLoad.resetAutoLoadCount();
+  autoLoad.applyAutoLoad(cfg, true, false);
+
+  const plain = document.getElementById('plain') as HTMLButtonElement;
+  const preferred = document.getElementById('preferred') as HTMLButtonElement;
+  let plainClicks = 0;
+  let preferredClicks = 0;
+  plain.addEventListener('click', () => {
+    plainClicks++;
+  });
+  preferred.addEventListener('click', () => {
+    preferredClicks++;
+  });
+
+  IOStub.instances[IOStub.instances.length - 1].fire();
+  assert.equal(preferredClicks, 1, 'data-disable-with button preferred');
+  assert.equal(plainClicks, 0, 'plain pagination button not used');
+
+  // GitHub replaces the pagination form/button after loading; the observer
+  // must re-arm on the new button.
+  const replacement = document.createElement('button');
+  replacement.type = 'button';
+  replacement.className = 'ajax-pagination-btn';
+  replacement.setAttribute('data-disable-with', 'Loading…');
+  replacement.textContent = 'Load more…';
+  preferred.replaceWith(replacement);
+  let replacementClicks = 0;
+  replacement.addEventListener('click', () => {
+    replacementClicks++;
+  });
+
+  const before = IOStub.instances.length;
+  autoLoad.applyAutoLoad(cfg, true, false);
+  assert.equal(IOStub.instances.length, before + 1, 'observer re-armed');
+  await sleep(810);
+  IOStub.instances[IOStub.instances.length - 1].fire();
+  assert.equal(replacementClicks, 1, 'replacement button clicked');
+
+  autoEnv.window.close();
 });
 
 // ---- ownership ------------------------------------------------------------
+
+// The auto-load fixtures above replaced the global jsdom document; restore the
+// feed page for the remaining tests.
+env = install(feedHtml(), 'https://github.com/feed');
 
 await ok('loadOrgInfo handles logged-out, github, cache and error states', async () => {
   const meta = document.querySelector('meta[name="user-login"]')!;
@@ -644,7 +759,7 @@ await ok('time filter ignores cards without a visible timestamp', () => {
     created_at: old
   })}"><p>Recommended for you</p></article>
   ${card('MERGED_PULL_REQUEST', 'alice merged pull request A', NEW)}
-  <form class="js-ajax-pagination"><button type="button">More</button></form>
+  <form class="js-ajax-pagination"><button type="button" class="ajax-pagination-btn" data-disable-with="Loading…">More</button></form>
 </div>
 </body></html>`;
   const feedEnv = install(html, 'https://github.com/feed');
@@ -707,6 +822,7 @@ await ok('initStargazers injects a single button on an own repository', async ()
 await ok('main boot registers menu commands and filters the feed', async () => {
   const seeded = defaults.cloneDefault();
   seeded.modes.merged = 'hide';
+  seeded.autoLoad = { ...seeded.autoLoad, enabled: true, maxPages: 5 };
   const mainEnv = install(feedHtml(), 'https://github.com/feed');
   mainEnv.store.set('gff-config-v2', JSON.stringify(seeded));
 
@@ -720,6 +836,15 @@ await ok('main boot registers menu commands and filters the feed', async () => {
 
   const cards = topCards();
   assert.equal(cards.filter(c => c.classList.contains('gff-hide')).length, 2);
+
+  // Auto-load is armed independently of the feed time filter.
+  const moreBtn = document.querySelector('form.js-ajax-pagination button') as HTMLButtonElement;
+  let moreClicks = 0;
+  moreBtn.addEventListener('click', () => {
+    moreClicks++;
+  });
+  IOStub.instances[IOStub.instances.length - 1].fire();
+  assert.equal(moreClicks, 1, 'main arms auto-load');
 
   // Settings command opens the overlay.
   mainEnv.menu.find(m => /Settings/.test(m.name))!.fn();

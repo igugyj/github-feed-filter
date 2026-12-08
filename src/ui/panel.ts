@@ -8,6 +8,7 @@ import {
   SUB_MODE_LABELS
 } from '../core/labels';
 import { parseKeywords } from '../core/keywords';
+import { resetAutoLoadCount } from '../core/auto-load';
 import { refreshStargazersOrgs } from '../core/stargazers';
 import { ensureStyles } from './styles';
 
@@ -319,8 +320,13 @@ function buildPanel(ctx: PanelContext): HTMLElement {
   alCheck.id = 'gff-autoload';
   alCheck.checked = cfg.autoLoad.enabled;
   alRow.appendChild(alCheck);
-  alRow.appendChild(el('span', undefined, 'Auto-load feed (auto-expand while scrolling)'));
+  alRow.appendChild(el('span', undefined, 'Auto-load pages (native Load more buttons)'));
   dialog.appendChild(alRow);
+  dialog.appendChild(el('div', 'gff-hint', 'Auto-load URLs (one per line):'));
+  const alUrls = el('textarea', 'gff-textarea') as HTMLTextAreaElement;
+  alUrls.id = 'gff-autoload-urls';
+  alUrls.value = cfg.autoLoad.urls.join('\n');
+  dialog.appendChild(alUrls);
 
   const alRow2 = el('label', 'gff-check-row');
   const alNum = el('input', 'gff-num') as HTMLInputElement;
@@ -332,6 +338,13 @@ function buildPanel(ctx: PanelContext): HTMLElement {
   alRow2.appendChild(alNum);
   alRow2.appendChild(el('span', undefined, 'Page limit (0 = unlimited)'));
   dialog.appendChild(alRow2);
+  dialog.appendChild(
+    el(
+      'div',
+      'gff-hint',
+      'Only the bottom-most native Load more button on the page is used; Issue and pull request timelines are skipped.'
+    )
+  );
 
   // ---- Footer ----
   const footer = el('div', 'gff-footer');
@@ -412,11 +425,16 @@ function buildPanel(ctx: PanelContext): HTMLElement {
     alNum.disabled = !alCheck.checked;
     ctx.onChange(cfg);
   });
+  alUrls.addEventListener('change', () => {
+    cfg.autoLoad.urls = parseKeywords(alUrls.value);
+    ctx.onChange(cfg);
+  });
   alNum.addEventListener('change', () => {
     let v = parseInt(alNum.value, 10);
     if (Number.isNaN(v) || v < 0) v = 0;
     alNum.value = String(v);
     cfg.autoLoad.maxPages = v;
+    resetAutoLoadCount();
     ctx.onChange(cfg);
   });
 
