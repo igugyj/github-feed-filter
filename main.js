@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GitHub Feed Filter
 // @namespace    https://github.com/igugyj/github-feed-filter
-// @version      2.1.0
+// @version      2.2.0
 // @description  Filter, collapse or hide GitHub feed cards by type, block by keyword, age the feed with time cutoff and auto-load pages. Adds a Stargazers button on your own repositories. Fully configurable.
 // @author       Pfolg
 // @license      MIT
@@ -925,6 +925,43 @@
     scheduleInject();
   }
 
+  // src/config/transfer.ts
+  var CONFIG_SECTIONS = [
+    "features",
+    "modes",
+    "right",
+    "keywords",
+    "timeFilter",
+    "autoLoad"
+  ];
+  function isRecord(value) {
+    return !!value && typeof value === "object" && !Array.isArray(value);
+  }
+  function serializeConfig(cfg) {
+    return JSON.stringify(cfg, null, 2) + "\n";
+  }
+  function parseImportedConfig(text) {
+    let parsed;
+    try {
+      parsed = JSON.parse(text.replace(/^\uFEFF/, ""));
+    } catch {
+      throw new Error("The selected file is not valid JSON.");
+    }
+    if (!isRecord(parsed)) {
+      throw new Error("The selected file does not contain a settings object.");
+    }
+    if (!CONFIG_SECTIONS.some((key) => key in parsed)) {
+      throw new Error("This file does not look like a GitHub Feed Filter configuration.");
+    }
+    return normalizeConfig(parsed);
+  }
+  function configFilename(date = /* @__PURE__ */ new Date()) {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, "0");
+    const day = String(date.getDate()).padStart(2, "0");
+    return `github-feed-filter-config-${year}-${month}-${day}.json`;
+  }
+
   // src/ui/styles.ts
   var STYLE_ID = "gff-style";
   var CSS = `
@@ -1083,6 +1120,8 @@
 
 .gff-hint { color: var(--fgColor-muted, #656d76); font-size: 11px; margin: 2px 0 6px; }
 .gff-status { color: var(--fgColor-muted, #656d76); font-size: 11px; margin-top: 4px; }
+.gff-status-error { color: var(--fgColor-danger, #cf222e); }
+.gff-btn-row { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
 
 .gff-footer {
   display: flex; align-items: center; justify-content: space-between;
@@ -1150,6 +1189,35 @@
     label.appendChild(input);
     label.appendChild(el("span", void 0, labelText));
     return label;
+  }
+  function errorMessage(err) {
+    return err instanceof Error ? err.message : String(err);
+  }
+  function setTransferStatus(el2, text, isError = false) {
+    el2.textContent = text;
+    el2.classList.toggle("gff-status-error", isError);
+  }
+  function readFileText(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : "");
+      reader.onerror = () => reject(reader.error ?? new Error("Could not read the selected file."));
+      reader.readAsText(file);
+    });
+  }
+  function downloadJson(filename, text) {
+    const blob = new Blob([text], { type: "application/json;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.hidden = true;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    if (typeof URL.revokeObjectURL === "function") {
+      setTimeout(() => URL.revokeObjectURL(url), 0);
+    }
   }
   function statusText(info) {
     switch (info.source) {
@@ -1381,6 +1449,34 @@
         "Only the bottom-most native Load more button on the page is used; Issue and pull request timelines are skipped."
       )
     );
+    dialog.appendChild(el("h3", void 0, "Configuration"));
+    dialog.appendChild(
+      el(
+        "div",
+        "gff-hint",
+        "Import or export all settings as a JSON file. Organization cache is not included."
+      )
+    );
+    const transferRow = el("div", "gff-btn-row");
+    const exportBtn = el("button", "gff-btn", "Export settings");
+    exportBtn.type = "button";
+    exportBtn.id = "gff-export";
+    const importBtn = el("button", "gff-btn", "Import settings");
+    importBtn.type = "button";
+    importBtn.id = "gff-import";
+    transferRow.appendChild(exportBtn);
+    transferRow.appendChild(importBtn);
+    dialog.appendChild(transferRow);
+    const importFile = el("input");
+    importFile.type = "file";
+    importFile.id = "gff-import-file";
+    importFile.accept = ".json,application/json";
+    importFile.hidden = true;
+    dialog.appendChild(importFile);
+    const transferStatus = el("div", "gff-status");
+    transferStatus.id = "gff-transfer-status";
+    transferStatus.setAttribute("aria-live", "polite");
+    dialog.appendChild(transferStatus);
     const footer = el("div", "gff-footer");
     const count = el("span", void 0, "Hidden: 0 items");
     count.id = "gff-count";
@@ -1460,6 +1556,41 @@
       ctx.onChange(cfg);
     });
     reset.addEventListener("click", () => ctx.onReset());
+    exportBtn.addEventListener("click", () => {
+      try {
+        const text = serializeConfig(ctx.getConfig());
+        downloadJson(configFilename(), text);
+        setTransferStatus(transferStatus, "Settings exported.");
+      } catch (err) {
+        setTransferStatus(transferStatus, `Export failed: ${errorMessage(err)}`, true);
+      }
+    });
+    importBtn.addEventListener("click", () => {
+      importFile.value = "";
+      importFile.click();
+    });
+    const importFileContents = async (file) => {
+      try {
+        const imported = parseImportedConfig(await readFileText(file));
+        if (!window.confirm("Replace your current GitHub Feed Filter settings with this file?")) {
+          setTransferStatus(transferStatus, "Import cancelled.");
+          return;
+        }
+        resetAutoLoadCount();
+        ctx.onChange(imported);
+        openPanel(ctx);
+        const status = document.getElementById("gff-transfer-status");
+        if (status) setTransferStatus(status, "Settings imported.");
+      } catch (err) {
+        setTransferStatus(transferStatus, `Import failed: ${errorMessage(err)}`, true);
+      } finally {
+        importFile.value = "";
+      }
+    };
+    importFile.addEventListener("change", () => {
+      const file = importFile.files?.[0];
+      if (file) void importFileContents(file);
+    });
     overlayEl.addEventListener("click", (ev) => {
       if (ev.target === overlayEl) closePanel();
     });
