@@ -122,6 +122,7 @@ function install(html: string, url: string): Env {
   g.document = w.document;
   g.location = w.location;
   g.Node = w.Node;
+  g.FileReader = w.FileReader;
   g.MutationObserver = w.MutationObserver;
   g.DOMParser = w.DOMParser;
   g.requestAnimationFrame = w.requestAnimationFrame.bind(w);
@@ -379,6 +380,159 @@ await ok('panel reports signed-out and error organization states', async () => {
     await sleep(10);
     assert.ok(document.getElementById('gff-stg-status'));
   }
+  panel.closePanel();
+});
+
+await ok('panel exports the current config as a JSON download', async () => {
+  const cfg = defaults.cloneDefault();
+  cfg.modes.merged = 'hide';
+  cfg.autoLoad = { ...cfg.autoLoad, enabled: true, maxPages: 7 };
+  panel.openPanel(panelCtx(cfg));
+
+  const g = globalThis as unknown as Record<string, any>;
+  const origCreate = g.URL.createObjectURL;
+  const origRevoke = g.URL.revokeObjectURL;
+  const captured: { blob: Blob | null; filename: string } = { blob: null, filename: '' };
+  g.URL.createObjectURL = (b: Blob) => {
+    captured.blob = b;
+    return 'blob:gff-export';
+  };
+  g.URL.revokeObjectURL = () => {};
+  const origClick = env.window.HTMLAnchorElement.prototype.click;
+  env.window.HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
+    captured.filename = this.download;
+  };
+
+  try {
+    assert.ok(document.getElementById('gff-export') as HTMLButtonElement);
+    (document.getElementById('gff-export') as HTMLButtonElement).click();
+    assert.ok(captured.blob, 'blob created');
+    assert.match(
+      captured.filename,
+      /^github-feed-filter-config-\d{4}-\d{2}-\d{2}\.json$/
+    );
+    const parsed = JSON.parse(await captured.blob.text());
+    assert.equal(parsed.modes.merged, 'hide');
+    assert.equal(parsed.autoLoad.enabled, true);
+    assert.equal(parsed.autoLoad.maxPages, 7);
+    assert.equal(
+      document.getElementById('gff-transfer-status')?.textContent,
+      'Settings exported.'
+    );
+    await sleep(10);
+  } finally {
+    g.URL.createObjectURL = origCreate;
+    g.URL.revokeObjectURL = origRevoke;
+    env.window.HTMLAnchorElement.prototype.click = origClick;
+    panel.closePanel();
+  }
+});
+
+await ok('panel imports a config file, applies it and refreshes the controls', async () => {
+  let current = defaults.cloneDefault();
+  let changes = 0;
+  panel.openPanel({
+    getConfig: () => current,
+    onChange: cfg => {
+      current = cfg;
+      changes++;
+    },
+    onReset: () => {},
+    loadOrgInfo: async () => ({ viewer: 'Pfolg', orgs: [], source: 'github' as const })
+  });
+
+  const originalConfirm = env.window.confirm;
+  env.window.confirm = () => true;
+  const importFile = document.getElementById('gff-import-file') as HTMLInputElement;
+  const importBtn = document.getElementById('gff-import') as HTMLButtonElement;
+  assert.ok(importBtn);
+  assert.equal(importFile.accept, '.json,application/json');
+
+  let pickerClicks = 0;
+  Object.defineProperty(importFile, 'click', {
+    configurable: true,
+    value: () => {
+      pickerClicks++;
+    }
+  });
+  importBtn.click();
+  assert.equal(pickerClicks, 1, 'Import opens the file picker');
+
+  const file = new env.window.File(
+    [
+      JSON.stringify({
+        modes: { merged: 'hide' },
+        autoLoad: { enabled: true, maxPages: 4 }
+      })
+    ],
+    'settings.json',
+    { type: 'application/json' }
+  );
+  Object.defineProperty(importFile, 'files', { configurable: true, value: [file] });
+  fire(importFile, 'change');
+  await sleep(50);
+
+  assert.equal(changes, 1);
+  assert.equal(current.modes.merged, 'hide');
+  assert.equal(current.autoLoad.enabled, true);
+  assert.equal(current.autoLoad.maxPages, 4);
+  assert.deepEqual(current.autoLoad.urls, ['https://github.com/*']);
+  assert.equal((document.getElementById('gff-autoload') as HTMLInputElement).checked, true);
+  assert.equal((document.getElementById('gff-autoload-pages') as HTMLInputElement).value, '4');
+  assert.equal(
+    document.getElementById('gff-transfer-status')?.textContent,
+    'Settings imported.'
+  );
+
+  env.window.confirm = originalConfirm;
+  panel.closePanel();
+});
+
+await ok('panel rejects invalid files and respects import cancellation', async () => {
+  let current = defaults.cloneDefault();
+  let changes = 0;
+  panel.openPanel({
+    getConfig: () => current,
+    onChange: cfg => {
+      current = cfg;
+      changes++;
+    },
+    onReset: () => {},
+    loadOrgInfo: async () => ({ viewer: 'Pfolg', orgs: [], source: 'github' as const })
+  });
+
+  const originalConfirm = env.window.confirm;
+  let confirms = 0;
+  env.window.confirm = () => {
+    confirms++;
+    return false;
+  };
+
+  const importFile = document.getElementById('gff-import-file') as HTMLInputElement;
+  const valid = new env.window.File(
+    [JSON.stringify({ modes: { merged: 'collapse' } })],
+    'settings.json'
+  );
+  Object.defineProperty(importFile, 'files', { configurable: true, value: [valid] });
+  fire(importFile, 'change');
+  await sleep(50);
+  assert.equal(confirms, 1, 'confirmation requested');
+  assert.equal(changes, 0, 'cancelled import does not change config');
+  assert.equal(current.modes.merged, 'show');
+  assert.equal(document.getElementById('gff-transfer-status')?.textContent, 'Import cancelled.');
+
+  const invalid = new env.window.File(['{not json'], 'broken.json');
+  Object.defineProperty(importFile, 'files', { configurable: true, value: [invalid] });
+  fire(importFile, 'change');
+  await sleep(50);
+  assert.equal(confirms, 1, 'invalid file rejected before confirmation');
+  assert.equal(changes, 0);
+  assert.match(
+    document.getElementById('gff-transfer-status')?.textContent || '',
+    /^Import failed: The selected file is not valid JSON\.$/
+  );
+
+  env.window.confirm = originalConfirm;
   panel.closePanel();
 });
 

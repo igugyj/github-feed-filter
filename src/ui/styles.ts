@@ -156,6 +156,8 @@ export const CSS = `
 
 .gff-hint { color: var(--fgColor-muted, #656d76); font-size: 11px; margin: 2px 0 6px; }
 .gff-status { color: var(--fgColor-muted, #656d76); font-size: 11px; margin-top: 4px; }
+.gff-status-error { color: var(--fgColor-danger, #cf222e); }
+.gff-btn-row { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
 
 .gff-footer {
   display: flex; align-items: center; justify-content: space-between;

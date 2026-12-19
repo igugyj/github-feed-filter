@@ -22,6 +22,7 @@ import { labelFor, CATEGORIES, STAR_GROUP } from '../src/core/labels';
 import { matchesUrl, matchesAny } from '../src/core/url-scope';
 import { parseKeywords, normalizeText, matchesKeyword, findKeyword } from '../src/core/keywords';
 import { cloneDefault, normalizeConfig } from '../src/config/defaults';
+import { serializeConfig, parseImportedConfig, configFilename } from '../src/config/transfer';
 import { loadConfig, V1_KEY, V2_KEY } from '../src/config/storage';
 import { parseOrgLogins, isOwnOrOrg, getViewerLogin, getRepoNwo } from '../src/core/ownership';
 
@@ -328,6 +329,57 @@ ok('normalizeConfig sanitizes bad values', () => {
   assert.equal(cfg.keywords.mode, 'hide');
   assert.deepEqual(cfg.keywords.list, ['a']);
   assert.deepEqual(cfg.features.feed.urls, ['ok']);
+});
+
+// ---- config import/export -------------------------------------------------
+
+ok('config export round-trips through import', () => {
+  const cfg = cloneDefault();
+  cfg.modes.merged = 'hide';
+  cfg.features.stargazers.extraOrgs = ['acme'];
+  cfg.keywords = { enabled: true, mode: 'collapse', list: ['rust', 'AI agent'] };
+  cfg.timeFilter = { enabled: true, days: 7 };
+  cfg.autoLoad = { enabled: true, maxPages: 5, urls: ['https://github.com/topics/*'] };
+
+  const text = serializeConfig(cfg);
+  assert.ok(text.endsWith('\n'));
+  assert.deepEqual(JSON.parse(text), cfg);
+  assert.deepEqual(parseImportedConfig(text), cfg);
+});
+
+ok('parseImportedConfig migrates v1 and rejects unrelated input', () => {
+  const v1 = parseImportedConfig(
+    JSON.stringify({
+      modes: { merged: 'collapse' },
+      right: { banner: 'hide' },
+      timeFilter: { enabled: true, days: 7 },
+      autoLoad: { enabled: true, maxPages: 0 }
+    })
+  );
+  assert.equal(v1.version, 2);
+  assert.equal(v1.modes.merged, 'collapse');
+  assert.equal(v1.right.banner, 'hide');
+  assert.equal(v1.timeFilter.days, 7);
+  assert.equal(v1.autoLoad.enabled, true);
+  assert.equal(v1.autoLoad.maxPages, 0);
+  assert.deepEqual(v1.autoLoad.urls, ['https://github.com/*']);
+  assert.deepEqual(v1.features.feed.urls, ['https://github.com/feed*']);
+
+  assert.throws(() => parseImportedConfig('{not json'), /not valid JSON/);
+  assert.throws(() => parseImportedConfig('[]'), /settings object/);
+  assert.throws(() => parseImportedConfig('{"hello":"world"}'), /does not look like/);
+  assert.throws(() => parseImportedConfig('{"version":2}'), /does not look like/);
+
+  // UTF-8 BOM from some editors is tolerated.
+  const bom = parseImportedConfig('\uFEFF{"modes":{"merged":"hide"}}');
+  assert.equal(bom.modes.merged, 'hide');
+});
+
+ok('configFilename includes the local date', () => {
+  assert.equal(
+    configFilename(new Date(2026, 11, 19)),
+    'github-feed-filter-config-2026-12-19.json'
+  );
 });
 
 // ---- storage migration ----------------------------------------------------

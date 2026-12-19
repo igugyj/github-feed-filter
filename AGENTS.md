@@ -17,6 +17,7 @@ Tampermonkey userscript for GitHub. TypeScript sources in `src/` are bundled by 
 - `test/dom.test.ts` reads `github-feed-filter.user.js` from the repo root at import time. Run `npm run build` first (`npm test` does).
 - `test/coverage.test.ts` imports `src/` modules directly because the bundled eval contributes no source coverage. It installs jsdom globals before importing `src/ui/panel.ts` (module-scope `document` listener) and imports `src/main.ts` last (boots observers and menu commands).
 - Both DOM and source suites end with `process.exit(0)` to stop the Stargazers interval. Keep it last; tests added after it will not run.
+- jsdom 24 `File`/`Blob` objects have no `.text()`; read uploads with `FileReader`. Stub `URL.createObjectURL` and anchor clicks when testing exports.
 - `scripts/gen-readme.mjs` parses the summary lines `N unit tests passed.`, `N source tests passed.`, and `N DOM tests passed.`; keep that wording or update its regexes.
 
 ## Build and release
@@ -33,6 +34,7 @@ Tampermonkey userscript for GitHub. TypeScript sources in `src/` are bundled by 
 
 - UI copy and docs are English, no emoji. DOM tests assert specific IDs/classes/copy (`gff-*`, `#gff-overlay`, `#gff-count`, labels), so update tests when changing the UI.
 - Config is schema v2 at `gff-config-v2`; `gff-config-v1` is migrated on load and left in place. The org cache key is `gff-orgs-v1` (24h TTL). `normalizeConfig` rebuilds field-by-field from `cloneDefault()`, so new config fields must be added there or saved values are dropped.
+- Config import/export lives in `src/config/transfer.ts`; imports must go through `normalizeConfig`, and only `Config` is transferred (never the org cache). The panel confirms before replacing settings.
 - URL gating uses `matchesUrl`: `*` matches any characters including `/`; no wildcard means exact match (trailing slash tolerated). Defaults: feed `https://github.com/feed*`, right column `https://github.com/`, Stargazers `https://github.com/*/*`, auto-load `https://github.com/*`.
 - Auto-load is independent of the feed URL gate. It clicks only the bottom-most visible `form.js-ajax-pagination` button, preferring `button[data-disable-with]` over `button.ajax-pagination-btn`, and skips Issue/PR timeline forms (`timeline_more_items` or inside `#js-progressive-timeline-item-container`). It pauses at disabled buttons and stops at the feed time cutoff, hidden tabs, and `maxPages`; keep the current form while it is valid instead of falling back to another list.
 - The time filter uses each card's own visible `relative-time`; cards without one (recommendations, trending) are ignored instead of falling back to `created_at`, which can be a batch/creation date.
@@ -47,7 +49,7 @@ Tampermonkey userscript for GitHub. TypeScript sources in `src/` are bundled by 
 
 - `src/main.ts` - config load, styles, menu commands, navigation listeners, MutationObserver, initial apply.
 - `src/types.ts` - config shape (`Config`, `Modes`, `CategoryKey`).
-- `src/config/` - defaults/normalization and GM/localStorage persistence.
+- `src/config/` - defaults/normalization, config import/export transfer helpers, and GM/localStorage persistence.
 - `src/core/auto-load.ts` - native `Load more` auto-clicking, page counter, URL gating and observer lifecycle.
 - `src/core/` - classification, collapse wrapper, feed filtering, right column, URL scope, keywords, ownership, stargazers.
 - `src/ui/` - injected styles, the bottom-right badge, and the settings overlay.

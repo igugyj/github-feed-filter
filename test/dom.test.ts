@@ -181,6 +181,15 @@ async function boot(opts: BootOptions): Promise<{
 
 const has = (el: Element | null | undefined, cls: string): boolean =>
   !!el && el.classList.contains(cls);
+
+function readBlob(w: JSDOM['window'], blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new w.FileReader();
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.onerror = () => reject(reader.error);
+    reader.readAsText(blob);
+  });
+}
 const collapses = (w: JSDOM['window']) =>
   w.document.querySelectorAll('[data-gff-role="collapse"]');
 const topCards = (w: JSDOM['window']) =>
@@ -541,6 +550,71 @@ await ok('panel shows default time/auto-load/keyword values', async () => {
     'https://github.com/*'
   );
   assert.equal((doc.getElementById('gff-kw-enabled') as HTMLInputElement).checked, false);
+});
+
+await ok('panel exports and imports settings as JSON', async () => {
+  const { window: w, store, menu } = await boot({
+    url: 'https://github.com/feed',
+    html: feedHtml()
+  });
+  menu.find(m => /Settings/.test(m.name))!.fn();
+  await sleep(50);
+  const doc = w.document;
+  assert.ok(doc.getElementById('gff-export'), 'Export button present');
+  assert.ok(doc.getElementById('gff-import'), 'Import button present');
+  assert.ok(doc.getElementById('gff-import-file'), 'File input present');
+  assert.equal(doc.getElementById('gff-transfer-status')?.textContent, '');
+
+  let exported: Blob | null = null;
+  let filename = '';
+  w.URL.createObjectURL = (blob: Blob) => {
+    exported = blob;
+    return 'blob:gff-export';
+  };
+  w.URL.revokeObjectURL = () => {};
+  const originalAnchorClick = w.HTMLAnchorElement.prototype.click;
+  w.HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
+    filename = this.download;
+  };
+  (doc.getElementById('gff-export') as HTMLButtonElement).click();
+  w.HTMLAnchorElement.prototype.click = originalAnchorClick;
+
+  assert.ok(exported, 'export Blob created');
+  assert.match(filename, /^github-feed-filter-config-\d{4}-\d{2}-\d{2}\.json$/);
+  const exportedJson = JSON.parse(await readBlob(w, exported!));
+  assert.equal(exportedJson.version, 2);
+  assert.deepEqual(exportedJson.features.feed.urls, ['https://github.com/feed*']);
+  assert.deepEqual(exportedJson.autoLoad.urls, ['https://github.com/*']);
+  assert.equal(doc.getElementById('gff-transfer-status')?.textContent, 'Settings exported.');
+
+  w.confirm = () => true;
+  const importFile = doc.getElementById('gff-import-file') as HTMLInputElement;
+  const imported = {
+    version: 2,
+    modes: { merged: 'hide' },
+    autoLoad: { enabled: true, maxPages: 3, urls: ['https://github.com/feed*'] }
+  };
+  const file = new w.File([JSON.stringify(imported)], 'settings.json', {
+    type: 'application/json'
+  });
+  Object.defineProperty(importFile, 'files', { configurable: true, value: [file] });
+  importFile.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await sleep(150);
+
+  const saved = JSON.parse(store.get('gff-config-v2')!);
+  assert.equal(saved.modes.merged, 'hide');
+  assert.equal(saved.autoLoad.enabled, true);
+  assert.equal(saved.autoLoad.maxPages, 3);
+  assert.deepEqual(saved.autoLoad.urls, ['https://github.com/feed*']);
+  assert.equal(topCards(w).filter(c => has(c, 'gff-hide')).length, 2, 'imported config applied');
+  assert.equal(
+    (w.document.getElementById('gff-autoload') as HTMLInputElement).checked,
+    true
+  );
+  assert.equal(
+    w.document.getElementById('gff-transfer-status')?.textContent,
+    'Settings imported.'
+  );
 });
 
 // ---- Stargazers -----------------------------------------------------------

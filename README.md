@@ -13,19 +13,19 @@
   - `Hide` — hide the card entirely (uncheck to restore immediately)
 - **Fine-grained categories** (recognized from the card's `data-hydro-view`, field `feed_card.card_type`):
 
-  | Category | card_type |
-  | --- | --- |
-  | Merged pull requests | `MERGED_PULL_REQUEST` |
-  | Releases | `RELEASE` |
-  | Trending repositories | `TRENDING_REPOSITORY` |
-  | Recommended for you | `REPOSITORY_RECOMMENDATION` (`STARRED` / `CONTRIBUTED`) |
-  | Popular among people you follow | `REPOSITORY_RECOMMENDATION` (`FOLLOWED`) |
-  | Created repositories | `CREATED_REPOSITORY` |
-  | Forked repositories | `FORKED_REPOSITORY` |
-  | Made public | `PRIVATE_TO_PUBLIC_REPOSITORY` |
-  | Follows | `FOLLOW` |
-  | Other activity | fallback for unrecognized cards |
-  | **Stars & lists** (group) | `STARRED_REPOSITORY`, `ADDED_TO_LIST`; sub-items support `Inherit` |
+  | Category                        | card_type                                                          |
+  | ------------------------------- | ------------------------------------------------------------------ |
+  | Merged pull requests            | `MERGED_PULL_REQUEST`                                              |
+  | Releases                        | `RELEASE`                                                          |
+  | Trending repositories           | `TRENDING_REPOSITORY`                                              |
+  | Recommended for you             | `REPOSITORY_RECOMMENDATION` (`STARRED` / `CONTRIBUTED`)            |
+  | Popular among people you follow | `REPOSITORY_RECOMMENDATION` (`FOLLOWED`)                           |
+  | Created repositories            | `CREATED_REPOSITORY`                                               |
+  | Forked repositories             | `FORKED_REPOSITORY`                                                |
+  | Made public                     | `PRIVATE_TO_PUBLIC_REPOSITORY`                                     |
+  | Follows                         | `FOLLOW`                                                           |
+  | Other activity                  | fallback for unrecognized cards                                    |
+  | **Stars & lists** (group)       | `STARRED_REPOSITORY`, `ADDED_TO_LIST`; sub-items support `Inherit` |
 
 - **Keyword blocking**: one keyword per line, matched as a case-insensitive substring against the card text. Keyword mode is its own `Show / Collapse / Hide` switch and takes precedence over the category mode. The container header shows the matched keyword.
 - **Per-URL feature gating**: each feature has its own enable switch and URL rules (one glob per line, `*` matches any characters). Defaults:
@@ -36,6 +36,7 @@
 - **Right column (Explore)**: `Universe banner` and `Changelog` can be filtered separately; **when both are set to Hide, the whole sidebar is removed as well**.
 - **Time filter** (off by default): set a threshold in days (default 3). Each card is checked on its own, so only cards older than the threshold are hidden even if the feed is not strictly chronological. Cards without a visible timestamp (recommendations, trending) are left untouched. When at least one card is hidden this way, the feed ends with a "You've reached the end of the feed" marker and the `More` button is removed.
 - **Auto-load pages** (off by default): while scrolling, the script clicks GitHub's native `Load more` pagination button, so the feed, topic lists, collections and other ajax-paginated pages continue automatically. Only the bottom-most native button on the page is used, which prevents several lists from loading in parallel; Issue and pull request timelines are skipped. Page limit defaults to 30 (enter `0` for unlimited); loading stops when the time cutoff is reached, the tab is backgrounded, or the limit is used up, and a disabled button pauses loading until GitHub re-enables or replaces it.
+- **Import/export settings**: download the whole configuration as a JSON file and import it on another browser or profile. Imported files are normalized, so older v1 and partial configs are accepted. The organization cache is not included.
 - **Stargazers button**: on repository pages the script detects whether you are the owner or belong to the owning organization (GitHub settings are fetched once and cached for 24 hours, with a manual override list) and injects a `Stargazers` button next to the Fork button. It links to `/{owner}/{repo}/stargazers`. Disable "Only my repositories and organizations" to add the button on every repository.
 - **Live counter and reset**: the settings panel shows how many items are currently filtered, and `Reset to defaults` at the bottom of the panel restores everything in one click.
 - **Settings access**: a small **Feed Filter** badge in the bottom-right corner opens the settings panel; the Tampermonkey menu only has a `Settings` entry.
@@ -99,6 +100,10 @@ AUTO-LOAD
   Page limit [30] (0 = unlimited)
   Only the bottom-most native button is used; Issue/PR timelines are skipped.
 
+CONFIGURATION
+  Import or export all settings as a JSON file. Organization cache is not included.
+  [Export settings] [Import settings]
+
 Hidden: 42 items                [Reset to defaults]
 ```
 
@@ -111,17 +116,23 @@ Hidden: 42 items                [Reset to defaults]
 Each item in the new feed is an `<article class="js-feed-item-component">` carrying an inline JSON blob in its `data-hydro-view` attribute:
 
 ```json
-{ "payload": { "feed_card": {
-    "card_type": "MERGED_PULL_REQUEST",
-    "resource_relationship": "STARRED",
-    "created_at": "2026-11-14T20:14:04.000-08:00",
-    "gatherer": "pullrequest_for_you_feed_mysql"
-} } }
+{
+  "payload": {
+    "feed_card": {
+      "card_type": "MERGED_PULL_REQUEST",
+      "resource_relationship": "STARRED",
+      "created_at": "2026-11-14T20:14:04.000-08:00",
+      "gatherer": "pullrequest_for_you_feed_mysql"
+    }
+  }
+}
 ```
 
 The script uses `card_type` (plus `resource_relationship`) as the classification key, falling back to the card's text when the attribute is missing or unparsable. Grouped cards (for example "starred 3 repositories") nest child `<article>` elements; only top-level cards are processed, so children follow their parent automatically. Because the feed appends content through an infinitely scrolling turbo-frame, a `MutationObserver` keeps applying the current configuration to newly added cards (idempotently).
 
 Auto-load looks for GitHub's own `form.js-ajax-pagination` controls and clicks their pagination button. It only uses the bottom-most visible form on the page, so several independent lists never start loading at once, and forms for Issue/PR timelines (`timeline_more_items`) are ignored. When GitHub replaces the form after a page loads, the observer re-attaches to the new button.
+
+Configuration export writes the same JSON shape stored under `gff-config-v2` to a dated `.json` file. Import validates the file, asks for confirmation, normalizes it with the same rules as saved settings, and applies it immediately. Organization cache data is intentionally excluded.
 
 For Stargazers, the signed-in login comes from `meta[name="user-login"]` and the repository from `meta[name="octolytics-dimension-repository_nwo"]`. Organizations are read from `https://github.com/settings/organizations` (same-origin request) and cached in `GM` storage for 24 hours; the settings panel lets you refresh the list or add organizations manually.
 

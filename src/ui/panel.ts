@@ -1,5 +1,6 @@
 import type { Config } from '../types';
 import type { OrgInfo } from '../core/ownership';
+import { configFilename, parseImportedConfig, serializeConfig } from '../config/transfer';
 import {
   CATEGORIES,
   STAR_GROUP,
@@ -80,6 +81,40 @@ function checkRow(
   label.appendChild(input);
   label.appendChild(el('span', undefined, labelText));
   return label;
+}
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function setTransferStatus(el: HTMLElement, text: string, isError = false): void {
+  el.textContent = text;
+  el.classList.toggle('gff-status-error', isError);
+}
+
+function readFileText(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.onerror = () =>
+      reject(reader.error ?? new Error('Could not read the selected file.'));
+    reader.readAsText(file);
+  });
+}
+
+function downloadJson(filename: string, text: string): void {
+  const blob = new Blob([text], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.hidden = true;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  if (typeof URL.revokeObjectURL === 'function') {
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  }
 }
 
 function statusText(info: OrgInfo): string {
@@ -346,6 +381,38 @@ function buildPanel(ctx: PanelContext): HTMLElement {
     )
   );
 
+  // ---- Configuration import/export ----
+  dialog.appendChild(el('h3', undefined, 'Configuration'));
+  dialog.appendChild(
+    el(
+      'div',
+      'gff-hint',
+      'Import or export all settings as a JSON file. Organization cache is not included.'
+    )
+  );
+  const transferRow = el('div', 'gff-btn-row');
+  const exportBtn = el('button', 'gff-btn', 'Export settings');
+  exportBtn.type = 'button';
+  exportBtn.id = 'gff-export';
+  const importBtn = el('button', 'gff-btn', 'Import settings');
+  importBtn.type = 'button';
+  importBtn.id = 'gff-import';
+  transferRow.appendChild(exportBtn);
+  transferRow.appendChild(importBtn);
+  dialog.appendChild(transferRow);
+
+  const importFile = el('input') as HTMLInputElement;
+  importFile.type = 'file';
+  importFile.id = 'gff-import-file';
+  importFile.accept = '.json,application/json';
+  importFile.hidden = true;
+  dialog.appendChild(importFile);
+
+  const transferStatus = el('div', 'gff-status');
+  transferStatus.id = 'gff-transfer-status';
+  transferStatus.setAttribute('aria-live', 'polite');
+  dialog.appendChild(transferStatus);
+
   // ---- Footer ----
   const footer = el('div', 'gff-footer');
   const count = el('span', undefined, 'Hidden: 0 items');
@@ -440,6 +507,46 @@ function buildPanel(ctx: PanelContext): HTMLElement {
 
   // Reset.
   reset.addEventListener('click', () => ctx.onReset());
+
+  // Configuration import/export.
+  exportBtn.addEventListener('click', () => {
+    try {
+      const text = serializeConfig(ctx.getConfig());
+      downloadJson(configFilename(), text);
+      setTransferStatus(transferStatus, 'Settings exported.');
+    } catch (err) {
+      setTransferStatus(transferStatus, `Export failed: ${errorMessage(err)}`, true);
+    }
+  });
+
+  importBtn.addEventListener('click', () => {
+    importFile.value = '';
+    importFile.click();
+  });
+
+  const importFileContents = async (file: File): Promise<void> => {
+    try {
+      const imported = parseImportedConfig(await readFileText(file));
+      if (!window.confirm('Replace your current GitHub Feed Filter settings with this file?')) {
+        setTransferStatus(transferStatus, 'Import cancelled.');
+        return;
+      }
+      resetAutoLoadCount();
+      ctx.onChange(imported);
+      openPanel(ctx);
+      const status = document.getElementById('gff-transfer-status');
+      if (status) setTransferStatus(status, 'Settings imported.');
+    } catch (err) {
+      setTransferStatus(transferStatus, `Import failed: ${errorMessage(err)}`, true);
+    } finally {
+      importFile.value = '';
+    }
+  };
+
+  importFile.addEventListener('change', () => {
+    const file = importFile.files?.[0];
+    if (file) void importFileContents(file);
+  });
 
   // Close on overlay click / Escape.
   overlayEl.addEventListener('click', ev => {
