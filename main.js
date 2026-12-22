@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GitHub Feed Filter
 // @namespace    https://github.com/igugyj/github-feed-filter
-// @version      2.2.0
+// @version      2.3.0
 // @description  Filter, collapse or hide GitHub feed cards by type, block by keyword, age the feed with time cutoff and auto-load pages. Adds a Stargazers button on your own repositories. Fully configurable.
 // @author       Pfolg
 // @license      MIT
@@ -53,7 +53,8 @@
       right: { banner: "show", changelog: "show" },
       keywords: { enabled: false, mode: "hide", list: [] },
       timeFilter: { enabled: false, days: 3 },
-      autoLoad: { enabled: false, maxPages: 30, urls: ["https://github.com/*"] }
+      autoLoad: { enabled: false, maxPages: 30, urls: ["https://github.com/*"] },
+      ui: { showBadge: true }
     };
   }
   function sanitizeMode(value, fallback) {
@@ -127,6 +128,10 @@
         const extra = sanitizeStringArray(f.stargazers.extraOrgs);
         if (extra) out.features.stargazers.extraOrgs = extra;
       }
+    }
+    if (s.ui && typeof s.ui === "object") {
+      const ui = s.ui;
+      out.ui.showBadge = typeof ui.showBadge === "boolean" ? ui.showBadge : def.ui.showBadge;
     }
     out.version = 2;
     return out;
@@ -1255,6 +1260,24 @@
     dialog.appendChild(head);
     dialog.appendChild(el("h3", void 0, "Features"));
     dialog.appendChild(
+      checkRow(
+        "gff-badge-visible",
+        "Show bottom-right settings badge",
+        cfg.ui.showBadge,
+        (v) => {
+          cfg.ui.showBadge = v;
+          ctx.onChange(cfg);
+        }
+      )
+    );
+    dialog.appendChild(
+      el(
+        "div",
+        "gff-hint",
+        "When hidden, open settings from the Tampermonkey menu."
+      )
+    );
+    dialog.appendChild(
       checkRow("gff-feed-enabled", "Feed filter", cfg.features.feed.enabled, (v) => {
         cfg.features.feed.enabled = v;
         ctx.onChange(cfg);
@@ -1610,8 +1633,13 @@
 
   // src/ui/badge.ts
   var BADGE_ID = "gff-badge";
-  function ensureBadge(onOpen) {
-    if (document.getElementById(BADGE_ID)) return;
+  function syncBadge(visible, onOpen) {
+    const existing = document.getElementById(BADGE_ID);
+    if (!visible) {
+      existing?.remove();
+      return;
+    }
+    if (existing) return;
     const button = document.createElement("button");
     button.id = BADGE_ID;
     button.type = "button";
@@ -1638,7 +1666,7 @@
     });
   }
   function applyAll() {
-    ensureBadge(() => openPanel(panelCtx));
+    syncBadge(config.ui.showBadge, () => openPanel(panelCtx));
     const url = location.href;
     const feedActive = config.features.feed.enabled && matchesAny(url, config.features.feed.urls);
     const rightActive = config.features.rightColumn.enabled && matchesAny(url, config.features.rightColumn.urls);
@@ -1666,7 +1694,7 @@
     loadOrgInfo
   };
   ensureStyles();
-  ensureBadge(() => openPanel(panelCtx));
+  syncBadge(config.ui.showBadge, () => openPanel(panelCtx));
   if (typeof GM_registerMenuCommand === "function") {
     GM_registerMenuCommand(
       "GitHub Feed Filter Settings",
