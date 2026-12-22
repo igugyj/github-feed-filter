@@ -161,6 +161,26 @@ function buildPanel(ctx: PanelContext): HTMLElement {
   // ---- Features ----
   dialog.appendChild(el('h3', undefined, 'Features'));
 
+  // Page badge
+  dialog.appendChild(
+    checkRow(
+      'gff-badge-visible',
+      'Show bottom-right settings badge',
+      cfg.ui.showBadge,
+      v => {
+        cfg.ui.showBadge = v;
+        ctx.onChange(cfg);
+      }
+    )
+  );
+  dialog.appendChild(
+    el(
+      'div',
+      'gff-hint',
+      'When hidden, open settings from the Tampermonkey menu.'
+    )
+  );
+
   // Feed
   dialog.appendChild(
     checkRow('gff-feed-enabled', 'Feed filter', cfg.features.feed.enabled, v => {

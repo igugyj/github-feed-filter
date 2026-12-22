@@ -160,6 +160,7 @@ const topCards = (): Element[] =>
 let env = install(feedHtml(), 'https://github.com/feed');
 
 const styles = await import('../src/ui/styles');
+const badge = await import('../src/ui/badge');
 const panel = await import('../src/ui/panel');
 const feed = await import('../src/core/feed');
 const autoLoad = await import('../src/core/auto-load');
@@ -175,6 +176,25 @@ await ok('ensureStyles injects a single stylesheet', () => {
   styles.ensureStyles();
   assert.equal(document.querySelectorAll('#gff-style').length, 1);
   assert.ok((document.getElementById('gff-style')?.textContent || '').includes('.gff-hide'));
+});
+
+await ok('syncBadge creates and removes a single badge', () => {
+  let opened = 0;
+  const onOpen = () => {
+    opened++;
+  };
+  badge.syncBadge(true, onOpen);
+  badge.syncBadge(true, onOpen);
+  assert.equal(document.querySelectorAll('#gff-badge').length, 1);
+  (document.getElementById('gff-badge') as HTMLButtonElement).click();
+  assert.equal(opened, 1);
+
+  badge.syncBadge(false, onOpen);
+  badge.syncBadge(false, onOpen);
+  assert.equal(document.querySelectorAll('#gff-badge').length, 0);
+
+  badge.syncBadge(true, onOpen);
+  assert.equal(document.querySelectorAll('#gff-badge').length, 1);
 });
 
 // ---- panel ----------------------------------------------------------------
@@ -229,6 +249,12 @@ await ok('panel opens, edits every control and closes', async () => {
   assert.equal(cfg.keywords.mode, 'collapse');
 
   // Feature toggles.
+  const badgeToggle = document.getElementById('gff-badge-visible') as HTMLInputElement;
+  assert.equal(badgeToggle.checked, true);
+  badgeToggle.checked = false;
+  fire(badgeToggle, 'change');
+  assert.equal(cfg.ui.showBadge, false);
+
   const feedToggle = document.getElementById('gff-feed-enabled') as HTMLInputElement;
   feedToggle.checked = false;
   fire(feedToggle, 'change');

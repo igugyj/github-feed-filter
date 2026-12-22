@@ -65,6 +65,10 @@ export interface StargazersFeature extends FeatureGate {
   extraOrgs: string[];
 }
 
+export interface Ui {
+  showBadge: boolean;
+}
+
 export interface Config {
   version: 2;
   features: {
@@ -77,6 +81,7 @@ export interface Config {
   keywords: Keywords;
   timeFilter: TimeFilter;
   autoLoad: AutoLoad;
+  ui: Ui;
 }
 
 /** Cached list of organizations the signed-in user belongs to. */

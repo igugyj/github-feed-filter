@@ -224,6 +224,67 @@ await ok('bottom-right badge opens settings with reset in the footer', async () 
   assert.ok(reset, 'reset lives in the panel footer');
 });
 
+await ok('settings can hide and restore the bottom-right badge', async () => {
+  const { window: w, store, menu } = await boot({
+    url: 'https://github.com/feed',
+    html: feedHtml()
+  });
+  const doc = w.document;
+  (doc.getElementById('gff-badge') as HTMLButtonElement).click();
+  const toggle = doc.getElementById('gff-badge-visible') as HTMLInputElement;
+  assert.equal(toggle.checked, true);
+
+  toggle.checked = false;
+  toggle.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await sleep(80);
+  assert.equal(doc.querySelectorAll('#gff-badge').length, 0, 'badge removed');
+  assert.equal(
+    JSON.parse(store.get('gff-config-v2')!).ui.showBadge,
+    false,
+    'hidden state saved'
+  );
+  assert.ok(doc.getElementById('gff-overlay'), 'open panel stays open');
+
+  (doc.querySelector('.gff-close') as HTMLButtonElement).click();
+  menu.find(m => /Settings/.test(m.name))!.fn();
+  await sleep(50);
+  assert.ok(doc.getElementById('gff-overlay'), 'menu still opens settings');
+
+  const toggle2 = doc.getElementById('gff-badge-visible') as HTMLInputElement;
+  assert.equal(toggle2.checked, false);
+  toggle2.checked = true;
+  toggle2.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await sleep(80);
+  assert.equal(doc.querySelectorAll('#gff-badge').length, 1, 'badge restored');
+  assert.equal(
+    JSON.parse(store.get('gff-config-v2')!).ui.showBadge,
+    true,
+    'visible state saved'
+  );
+});
+
+await ok('hidden badge setting is applied on load and reset restores the badge', async () => {
+  const { window: w, menu } = await boot({
+    url: 'https://github.com/feed',
+    html: feedHtml(),
+    config: { ui: { showBadge: false } }
+  });
+  const doc = w.document;
+  assert.equal(doc.getElementById('gff-badge'), null, 'badge not injected when hidden');
+
+  menu.find(m => /Settings/.test(m.name))!.fn();
+  await sleep(50);
+  assert.equal(
+    (doc.getElementById('gff-badge-visible') as HTMLInputElement).checked,
+    false
+  );
+  assert.ok(doc.getElementById('gff-overlay'), 'menu opens settings without a badge');
+
+  (doc.getElementById('gff-reset') as HTMLButtonElement).click();
+  await sleep(80);
+  assert.equal(doc.querySelectorAll('#gff-badge').length, 1, 'reset restores the badge');
+});
+
 await ok('feed feature runs on /feed', async () => {
   const { window: w } = await boot({
     url: 'https://github.com/feed',
@@ -541,6 +602,7 @@ await ok('panel shows default time/auto-load/keyword values', async () => {
   menu.find(m => /Settings/.test(m.name))!.fn();
   await sleep(50);
   const doc = w.document;
+  assert.equal((doc.getElementById('gff-badge-visible') as HTMLInputElement).checked, true);
   assert.equal((doc.getElementById('gff-time-enabled') as HTMLInputElement).checked, false);
   assert.equal((doc.getElementById('gff-time-days') as HTMLInputElement).value, '3');
   assert.equal((doc.getElementById('gff-autoload') as HTMLInputElement).checked, false);

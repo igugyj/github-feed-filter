@@ -36,7 +36,8 @@ export function cloneDefault(): Config {
     right: { banner: 'show', changelog: 'show' },
     keywords: { enabled: false, mode: 'hide', list: [] },
     timeFilter: { enabled: false, days: 3 },
-    autoLoad: { enabled: false, maxPages: 30, urls: ['https://github.com/*'] }
+    autoLoad: { enabled: false, maxPages: 30, urls: ['https://github.com/*'] },
+    ui: { showBadge: true }
   };
 }
 
@@ -136,6 +137,13 @@ export function normalizeConfig(saved: unknown): Config {
       const extra = sanitizeStringArray(f.stargazers.extraOrgs);
       if (extra) out.features.stargazers.extraOrgs = extra;
     }
+  }
+
+  // ui
+  if (s.ui && typeof s.ui === 'object') {
+    const ui = s.ui as Record<string, unknown>;
+    out.ui.showBadge =
+      typeof ui.showBadge === 'boolean' ? ui.showBadge : def.ui.showBadge;
   }
 
   out.version = 2;

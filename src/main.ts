@@ -8,7 +8,7 @@ import { initStargazers } from './core/stargazers';
 import { loadOrgInfo } from './core/ownership';
 import { openPanel, type PanelContext } from './ui/panel';
 import { ensureStyles } from './ui/styles';
-import { ensureBadge } from "./ui/badge";
+import { syncBadge } from "./ui/badge";
 
 let config: Config = loadConfig();
 
@@ -27,8 +27,9 @@ function scheduleApply(): void {
 }
 
 function applyAll(): void {
-  // Re-add the badge after soft navigation replaces the body.
-  ensureBadge(() => openPanel(panelCtx));
+  // Re-add the badge after soft navigation replaces the body, or remove it
+  // when the setting is off.
+  syncBadge(config.ui.showBadge, () => openPanel(panelCtx));
   const url = location.href;
   const feedActive =
     config.features.feed.enabled && matchesAny(url, config.features.feed.urls);
@@ -65,7 +66,7 @@ const panelCtx: PanelContext = {
 
 // Inject styles up front so filtering works before the panel is opened.
 ensureStyles();
-ensureBadge(() => openPanel(panelCtx));
+syncBadge(config.ui.showBadge, () => openPanel(panelCtx));
 
 // Tampermonkey menu command: settings only; reset lives in the panel footer.
 if (typeof GM_registerMenuCommand === 'function') {

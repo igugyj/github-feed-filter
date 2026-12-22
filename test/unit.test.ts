@@ -274,6 +274,7 @@ ok('cloneDefault has the required defaults', () => {
   assert.deepEqual(d.features.rightColumn.urls, ['https://github.com/']);
   assert.deepEqual(d.features.stargazers.urls, ['https://github.com/*/*']);
   assert.equal(d.features.stargazers.onlyOwn, true);
+  assert.equal(d.ui.showBadge, true);
   for (const v of Object.values(d.modes)) {
     assert.ok(v === 'show' || v === 'inherit', `bad default mode ${v}`);
   }
@@ -312,6 +313,7 @@ ok('normalizeConfig migrates a v1 config', () => {
   assert.deepEqual(cfg.features.feed.urls, ['https://github.com/feed*']);
   assert.equal(cfg.keywords.enabled, false);
   assert.equal(cfg.features.stargazers.onlyOwn, true);
+  assert.equal(cfg.ui.showBadge, true);
 });
 
 ok('normalizeConfig sanitizes bad values', () => {
@@ -320,7 +322,8 @@ ok('normalizeConfig sanitizes bad values', () => {
     timeFilter: { days: -5 },
     autoLoad: { maxPages: 'x', urls: ['https://github.com/topics/*', 9] },
     keywords: { mode: 'nope', list: ['a', 42] },
-    features: { feed: { urls: ['ok', 7] } }
+    features: { feed: { urls: ['ok', 7] } },
+    ui: { showBadge: 'nope' }
   });
   assert.equal(cfg.modes.merged, 'show');
   assert.equal(cfg.timeFilter.days, 3);
@@ -329,6 +332,7 @@ ok('normalizeConfig sanitizes bad values', () => {
   assert.equal(cfg.keywords.mode, 'hide');
   assert.deepEqual(cfg.keywords.list, ['a']);
   assert.deepEqual(cfg.features.feed.urls, ['ok']);
+  assert.equal(cfg.ui.showBadge, true);
 });
 
 // ---- config import/export -------------------------------------------------
@@ -340,6 +344,7 @@ ok('config export round-trips through import', () => {
   cfg.keywords = { enabled: true, mode: 'collapse', list: ['rust', 'AI agent'] };
   cfg.timeFilter = { enabled: true, days: 7 };
   cfg.autoLoad = { enabled: true, maxPages: 5, urls: ['https://github.com/topics/*'] };
+  cfg.ui.showBadge = false;
 
   const text = serializeConfig(cfg);
   assert.ok(text.endsWith('\n'));

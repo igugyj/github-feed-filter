@@ -39,7 +39,7 @@
 - **Import/export settings**: download the whole configuration as a JSON file and import it on another browser or profile. Imported files are normalized, so older v1 and partial configs are accepted. The organization cache is not included.
 - **Stargazers button**: on repository pages the script detects whether you are the owner or belong to the owning organization (GitHub settings are fetched once and cached for 24 hours, with a manual override list) and injects a `Stargazers` button next to the Fork button. It links to `/{owner}/{repo}/stargazers`. Disable "Only my repositories and organizations" to add the button on every repository.
 - **Live counter and reset**: the settings panel shows how many items are currently filtered, and `Reset to defaults` at the bottom of the panel restores everything in one click.
-- **Settings access**: a small **Feed Filter** badge in the bottom-right corner opens the settings panel; the Tampermonkey menu only has a `Settings` entry.
+- **Settings access**: a small **Feed Filter** badge in the bottom-right corner opens the settings panel; it can be hidden in the panel. The Tampermonkey menu only has a `Settings` entry, which remains available when the badge is hidden.
 - Changes apply immediately and are persisted (`GM_setValue`) — no page reload required.
 
 ## Installation
@@ -65,6 +65,7 @@ Settings panel layout:
 
 ```
 FEATURES
+  [x] Show bottom-right settings badge
   [x] Feed filter          URLs: https://github.com/feed*
   [x] Right column         URLs: https://github.com/*
   [x] Stargazers button    URLs: https://github.com/*/*

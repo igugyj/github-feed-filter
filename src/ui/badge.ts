@@ -1,8 +1,13 @@
 const BADGE_ID = "gff-badge";
 
-/** Add the bottom-right settings badge if it is not present yet. */
-export function ensureBadge(onOpen: () => void): void {
-  if (document.getElementById(BADGE_ID)) return;
+/** Create or remove the bottom-right settings badge to match the config. */
+export function syncBadge(visible: boolean, onOpen: () => void): void {
+  const existing = document.getElementById(BADGE_ID);
+  if (!visible) {
+    existing?.remove();
+    return;
+  }
+  if (existing) return;
   const button = document.createElement("button");
   button.id = BADGE_ID;
   button.type = "button";
